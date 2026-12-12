@@ -1,0 +1,29 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      # Pinned by commit: a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build, warnings as errors
+        run: swift build -c release -Xswiftc -warnings-as-errors
+      - name: Build the tests, warnings as errors
+        run: swift build --build-tests -Xswiftc -warnings-as-errors
+      - name: Test, in parallel
+        run: swift test --parallel --skip-build
