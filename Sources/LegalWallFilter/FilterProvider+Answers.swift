@@ -37,13 +37,28 @@ extension FilterProvider {
 
     /// A web connection into the tunnel with no name from the system, whose first bytes the add-on
     /// reads for the site's name; let go whatever they say.
-    /// A TCP connection into a tunnel no answer has come back through yet: read for that answer,
-    /// which tells the tunnel works (`FilterState.tunnelAnswered`). Not a lookup: a client may
-    /// answer those itself while its server is silent, as it accepts connections before passing
-    /// them on.
-    func awaitsTunnelAnswer(_ c: Connection, _ socket: NEFilterSocketFlow, _ flow: NEFilterFlow) -> Bool {
-        guard c.path == .tunnel, socket.socketProtocol == IPPROTO_TCP, c.port != "53", let tunnel = c.out,
-              RouteProbe.isTunnel(tunnel), state.awaitsAnswer(through: tunnel) else { return false }
+    /// A connection let into a tunnel no answer has come back through yet: its statistics reported
+    /// (`handle(_ report:)`), whose bytes received tell the tunnel works (`FilterState.tunnelAnswered`).
+    /// Only followed, never held. Not a lookup: a client may answer those itself while its server
+    /// is silent. A client accepting connections itself before passing them on sends none of a
+    /// site's bytes back until its server answers.
+    func answerWatched(_ verdict: NEFilterNewFlowVerdict, _ c: Connection, _ flow: NEFilterFlow) -> NEFilterNewFlowVerdict {
+        guard watchesAnswer(c, flow) else { return verdict }
+        verdict.shouldReport = true
+        verdict.statisticsReportFrequency = Self.reportFrequency
+        return verdict
+    }
+
+    func answerWatched(_ verdict: NEFilterDataVerdict, _ c: Connection, _ flow: NEFilterFlow) -> NEFilterDataVerdict {
+        guard watchesAnswer(c, flow) else { return verdict }
+        verdict.shouldReport = true
+        verdict.statisticsReportFrequency = Self.reportFrequency
+        return verdict
+    }
+
+    private func watchesAnswer(_ c: Connection, _ flow: NEFilterFlow) -> Bool {
+        guard c.path == .tunnel, c.port != "53", let tunnel = c.out, RouteProbe.isTunnel(tunnel),
+              state.awaitsAnswer(through: tunnel) else { return false }
         answeringLock.withLock { answering.insert(tunnel, for: flow.identifier) }
         return true
     }

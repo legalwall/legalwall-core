@@ -127,8 +127,8 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
 
     let namingLock = NSLock()
 
-    /// Connections into a tunnel no answer has come back through yet, read for that answer
-    /// (`awaitsTunnelAnswer`), by flow: the tunnel each went into.
+    /// Connections into a tunnel no answer has come back through yet, followed for that answer
+    /// (`watchesAnswer`), by flow: the tunnel each went into.
     var answering = FlowTable<String>()
 
     let answeringLock = NSLock()
@@ -400,10 +400,8 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
             if reason == .off, let kept = keptThroughPause(c, socket, flow) { return reported(kept, c, flow) }
             let base: NEFilterNewFlowVerdict = namesFirst(c, socket, flow)
                 ? .filterDataVerdict(withFilterInbound: false, peekInboundBytes: 0, filterOutbound: true, peekOutboundBytes: 4096)
-                : awaitsTunnelAnswer(c, socket, flow)
-                    ? .filterDataVerdict(withFilterInbound: true, peekInboundBytes: 1, filterOutbound: false, peekOutboundBytes: 0)
-                    : .allow()
-            let verdict = reported(base, c, flow)
+                : .allow()
+            let verdict = answerWatched(reported(base, c, flow), c, flow)
             return guarded(verdict, reason, c, socket, refused: { .drop() }) { .pause() }
         case .wait:
             return waitForFirstBytes(c, flow)
@@ -599,7 +597,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
             note(reason, c)
             let names = hides && system == nil ? hiddenSiteNames(c) : siteNames(c)
             let on = keptForSites(c, reason, names: names, flow, end: offset + readBytes.count, count: readBytes.count) ?? .allow()
-            return guarded(reported(on, c, flow), reason, c, socket, refused: { .drop() }) { .pause() }
+            return guarded(answerWatched(reported(on, c, flow), c, flow), reason, c, socket, refused: { .drop() }) { .pause() }
         }
         if c.decision == .refuse {
             if recognizeVPNServer(c, udp: true) { return .allow() }
@@ -626,14 +624,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
     }
 
     public override func handleInboundData(from flow: NEFilterFlow, readBytesStartOffset offset: Int, readBytes: Data) -> NEFilterDataVerdict {
-        guard let socket = flow as? NEFilterSocketFlow else { return .allow() }
-        guard Lookups.isLookup(socket) else {
-            // A connection read for its tunnel's first answer (`awaitsTunnelAnswer`).
-            if let tunnel = answeringLock.withLock({ answering.removeValue(forKey: flow.identifier) }), !readBytes.isEmpty {
-                state.tunnelAnswered(through: tunnel)
-            }
-            return .allow()
-        }
+        guard let socket = flow as? NEFilterSocketFlow, Lookups.isLookup(socket) else { return .allow() }
         Lookups.learn(from: readBytes, tcp: socket.socketProtocol == IPPROTO_TCP, flow: socket.identifier)
         return NEFilterDataVerdict(passBytes: readBytes.count, peekBytes: 4096)
     }
@@ -678,6 +669,11 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         if report.event == .flowClosed {
             // Its rule lingers (`TunnelGuard.linger`); those over by then are let go together.
             if TunnelGuard.shared.release(flow.identifier) { refreshRules(after: TunnelGuard.linger + Self.lingerSlack) }
+        }
+        // Bytes came back through the tunnel (`watchesAnswer`): it works.
+        if report.event == .statistics || report.event == .flowClosed, report.bytesInboundCount > 0 || report.event == .flowClosed,
+           let tunnel = answeringLock.withLock({ answering.removeValue(forKey: flow.identifier) }), report.bytesInboundCount > 0 {
+            state.tunnelAnswered(through: tunnel)
         }
         guard let addOn else { return }
         switch report.event {
