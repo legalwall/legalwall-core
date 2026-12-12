@@ -55,6 +55,8 @@ extension FilterState {
         /// Where traffic to the internet goes right now, and whether that is a tunnel.
         public var route: String?
         public var tunnelUp: Bool
+        /// The tunnel carried an answer back (`FilterState.tunnelAnswered`): it works, not only stands.
+        public var tunnelWorks = false
         /// Connections since the filter started: by why they were let through (`Policy.Reason`), and
         /// "blocked" / "wouldBlock".
         public var counts: [String: Int]
@@ -136,6 +138,11 @@ extension FilterState {
         }
         report.signInBlocked = signInBlockedNow()
         report.chosen = lock.withLock { chosen }
+        // No tunnel, or a new one: it waits for an answer of its own.
+        report.tunnelWorks = lock.withLock { () -> Bool in
+            if !tunnelUp || answeredTunnel != route { answeredTunnel = nil }
+            return answeredTunnel != nil
+        }
         let proxies = ProxyWatch.shared.state()
         report.proxyClient = proxies.client
         report.proxyUnchecked = proxies.unchecked
@@ -143,4 +150,16 @@ extension FilterState {
         report.proxyElsewhere = proxies.elsewhere
         return report
     }
+
+    /// An answer came back through `tunnel`: it carries traffic (`Report.tunnelWorks`).
+    func tunnelAnswered(through tunnel: String) {
+        let first = lock.withLock { () -> Bool in
+            defer { answeredTunnel = tunnel }
+            return answeredTunnel != tunnel
+        }
+        if first { FilterLog.main.notice("first answer through the tunnel") }
+    }
+
+    /// Connections into `tunnel` are read for its first answer until one comes.
+    func awaitsAnswer(through tunnel: String) -> Bool { lock.withLock { answeredTunnel != tunnel } }
 }

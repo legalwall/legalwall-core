@@ -37,6 +37,17 @@ extension FilterProvider {
 
     /// A web connection into the tunnel with no name from the system, whose first bytes the add-on
     /// reads for the site's name; let go whatever they say.
+    /// A TCP connection into a tunnel no answer has come back through yet: read for that answer,
+    /// which tells the tunnel works (`FilterState.tunnelAnswered`). Not a lookup: a client may
+    /// answer those itself while its server is silent, as it accepts connections before passing
+    /// them on.
+    func awaitsTunnelAnswer(_ c: Connection, _ socket: NEFilterSocketFlow, _ flow: NEFilterFlow) -> Bool {
+        guard c.path == .tunnel, socket.socketProtocol == IPPROTO_TCP, c.port != "53", let tunnel = c.out,
+              RouteProbe.isTunnel(tunnel), state.awaitsAnswer(through: tunnel) else { return false }
+        answeringLock.withLock { answering.insert(tunnel, for: flow.identifier) }
+        return true
+    }
+
     func namesFirst(_ c: Connection, _ socket: NEFilterSocketFlow, _ flow: NEFilterFlow) -> Bool {
         guard let addOn, addOn.readsNames, c.path == .tunnel, c.canSniff, Self.givenName(socket) == nil,
               let ip = c.ip, addOn.wantsName(of: ip), !Lookups.sentByResolver(socket) else { return false }

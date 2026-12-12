@@ -127,6 +127,12 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
 
     let namingLock = NSLock()
 
+    /// Connections into a tunnel no answer has come back through yet, read for that answer
+    /// (`awaitsTunnelAnswer`), by flow: the tunnel each went into.
+    var answering = FlowTable<String>()
+
+    let answeringLock = NSLock()
+
     struct Learning {
         var program: String
         var ip: String
@@ -394,7 +400,9 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
             if reason == .off, let kept = keptThroughPause(c, socket, flow) { return reported(kept, c, flow) }
             let base: NEFilterNewFlowVerdict = namesFirst(c, socket, flow)
                 ? .filterDataVerdict(withFilterInbound: false, peekInboundBytes: 0, filterOutbound: true, peekOutboundBytes: 4096)
-                : .allow()
+                : awaitsTunnelAnswer(c, socket, flow)
+                    ? .filterDataVerdict(withFilterInbound: true, peekInboundBytes: 1, filterOutbound: false, peekOutboundBytes: 0)
+                    : .allow()
             let verdict = reported(base, c, flow)
             return guarded(verdict, reason, c, socket, refused: { .drop() }) { .pause() }
         case .wait:
@@ -618,7 +626,14 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
     }
 
     public override func handleInboundData(from flow: NEFilterFlow, readBytesStartOffset offset: Int, readBytes: Data) -> NEFilterDataVerdict {
-        guard let socket = flow as? NEFilterSocketFlow, Lookups.isLookup(socket) else { return .allow() }
+        guard let socket = flow as? NEFilterSocketFlow else { return .allow() }
+        guard Lookups.isLookup(socket) else {
+            // A connection read for its tunnel's first answer (`awaitsTunnelAnswer`).
+            if let tunnel = answeringLock.withLock({ answering.removeValue(forKey: flow.identifier) }), !readBytes.isEmpty {
+                state.tunnelAnswered(through: tunnel)
+            }
+            return .allow()
+        }
         Lookups.learn(from: readBytes, tcp: socket.socketProtocol == IPPROTO_TCP, flow: socket.identifier)
         return NEFilterDataVerdict(passBytes: readBytes.count, peekBytes: 4096)
     }

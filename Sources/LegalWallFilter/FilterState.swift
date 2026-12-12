@@ -157,6 +157,10 @@ public final class FilterState: @unchecked Sendable {
     /// The programs whose connections hid their sites' names at addresses they found on their own,
     /// blocked, and when last (`blockedHiddenName`).
     var hiddenBlockedAt: [String: Date] = [:]
+    /// The tunnel an answer last came back through (`tunnelAnswered`). Until one does, a tunnel
+    /// that carries the default route only stands: a client lays its routes before its server
+    /// answers, and the server may never answer.
+    var answeredTunnel: String?
     /// Programs whose sites Always Blocked couldn't tell, and when last (`unseenByClosed`).
     var unseenByClosedAt: [String: Date] = [:]
     /// The network's sign-in (`NetworkSignIn`): when its connections were last blocked, and the
