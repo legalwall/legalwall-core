@@ -46,6 +46,8 @@ extension FilterState {
         saveConfig()
         // What the route check learned was judged under the previous mode.
         forgetRoutes()
+        // Nothing blocked now: names refused before mustn't stay unfound in macOS's cache.
+        if mode != .enforce { SystemDNSCache.shared.emptySoon() }
         FilterLog.main.notice("mode \(mode.rawValue, privacy: .public)\(seconds > 0 ? " for \(Int(seconds)) s" : "", privacy: .public)")
         // Blocking stops or starts: the guarded UDP follows, and flows held for an answer are let go
         // once nothing blocks them.
@@ -88,8 +90,12 @@ extension FilterState {
             return "\(policy.listMode?.rawValue ?? "no mode"), \(policy.list.count) allowed sites, \(policy.blockList.count) blocked sites, \(policy.closed.count) closed, \(policy.deniedApps.count) denied apps, routes \(policy.checksRoutes ? "checked" : "trusted"), lookups \(policy.checkLookups ? "checked" : "free")"
         }
         saveConfig()
-        // The learned routes were judged by the previous lists: each site is checked anew.
-        if rulesChanged { forgetRoutes() }
+        // The learned routes were judged by the previous lists: each site is checked anew. A site
+        // the lists let through now may stay unfound in macOS's cache from its refused lookups.
+        if rulesChanged {
+            forgetRoutes()
+            SystemDNSCache.shared.emptySoon()
+        }
         FilterLog.main.notice("config: \(summary, privacy: .public)")
         // The white list starts or stops waiting: guarding, answers and the add-on's routes follow.
         if waitFlipped { return waitingChanged() }
