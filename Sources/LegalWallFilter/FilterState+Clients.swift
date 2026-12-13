@@ -49,12 +49,13 @@ extension FilterState {
     /// The programs holding tunnel interfaces: their apps (or, outside any app, their teams) are VPN clients.
     func sawTunnelOwners(_ owners: [TunnelOwners.Owner]) {
         // A program holding a tunnel is offered at once, not only once its connection is held back,
-        // so its client is allowed before it connects again. While another filter is active, this
+        // so its client is allowed before it connects again. It is the one connecting now: asked
+        // about before the programs merely found on the disk. While another filter is active, this
         // one asks about nothing.
         if !yields {
             for o in owners where !o.isOwn {
                 guard let key = o.key else { continue }
-                propose(key, signer: o.signer, path: o.bundle == nil ? o.path : nil, outsideApp: o.bundle == nil, connecting: false)
+                propose(key, signer: o.signer, path: o.bundle == nil ? o.path : nil, outsideApp: o.bundle == nil, connecting: true)
             }
         }
         var added: [String] = []
