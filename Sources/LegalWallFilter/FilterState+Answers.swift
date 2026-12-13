@@ -59,6 +59,14 @@ extension FilterState {
         return propose(key, signer: app.signer, path: app.bundle == nil ? app.path : nil, outsideApp: app.bundle == nil, connecting: true)
     }
 
+    /// A VPN client not answered about connects now, its connections held back or not (with no
+    /// secure connection chosen the lists close nothing): asked about before the programs merely
+    /// found on the disk, and told at once (`Report.connectingApps`).
+    func connecting(_ app: AppIdentity) {
+        guard !app.isOwn, let key = app.key, answer(key) == nil, strongSign(app) else { return }
+        heldBack(app)
+    }
+
     /// A sign that the program is a VPN client, not merely one run as root (an updater, a remote
     /// desktop): another developer's NetworkExtension provider or an app carrying one; a program
     /// recognised by its server's own route (`isVPNClient`); and, where the filter sees other

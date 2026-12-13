@@ -272,6 +272,8 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         // Into the tunnel: a tunnel client's connection to the same place just after is this one,
         // carried by the client's own rules, not its server (`FilterState.claim`).
         noteIntoTunnel(c, flow, start: true)
+        // A VPN client not answered about, connecting now (`FilterState.connecting`).
+        if c.signal, !c.builder, c.askable { state.connecting(c.app) }
         // A tunnel client's connection, wherever it goes: let go at once and whole. macOS still cuts
         // off every socket the filter has seen when the filter stops or starts (an update restarts
         // it); only the system rules for its server keep the tunnel's own connections out of sight.
