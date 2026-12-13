@@ -146,10 +146,14 @@ public enum Lookups {
     /// it didn't or can't be told. Not a lookup into the tunnel, nor one of a program without
     /// internet access (refused for that wherever it goes), nor one within `settling` of a tunnel
     /// coming or going, while the client sets up its DNS behind its routes.
-    static func pastTunnel(server: String?, path: Policy.Path?, denied: Bool) -> Past? {
+    /// `serverInTunnel`: the routes send the server into the tunnel. A lookup to it that went past
+    /// all the same was bound to the device's network by its sender (a system service after a wake,
+    /// say), the network's scoped resolver having the same server: not the client leaving lookups
+    /// to the device.
+    static func pastTunnel(server: String?, path: Policy.Path?, denied: Bool, serverInTunnel: Bool = false) -> Past? {
         guard let path, path != .tunnel, !denied, RouteProbe.defaultIsTunnel,
               !TunnelGuard.shared.tunnelsJustChanged(within: settling) else { return nil }
-        return server.map(NetworkSettings.shared.isGlobalServer) == true ? .system : .scoped
+        return !serverInTunnel && server.map(NetworkSettings.shared.isGlobalServer) == true ? .system : .scoped
     }
 
     /// How long after the tunnels change refused lookups past them don't count as the client leaving
@@ -190,7 +194,8 @@ public enum Lookups {
             // lookups to the device (the system checks the network past it by its own rule).
             let signIn = NetworkSignIn.isPart(app)
             if signIn && blocks { state.signInBlocked(window: nil) }
-            switch pastTunnel(server: server, path: path, denied: denied) {
+            let serverInTunnel = server.flatMap { RouteProbe.routed($0) }.map(RouteProbe.isTunnel) ?? false
+            switch pastTunnel(server: server, path: path, denied: denied, serverInTunnel: serverInTunnel) {
             case .system:
                 event.excluded = true
                 if blocks && !signIn { state.refusedLookupPast() }

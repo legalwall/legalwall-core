@@ -117,6 +117,12 @@ final class RouteMemoryTests: FilterTestCase {
         XCTAssertNil(Lookups.pastTunnel(server: "192.168.1.1", path: .transport, denied: true))
     }
 
+    /// A lookup to a server the routes send into the tunnel that went past it all the same was bound
+    /// to the device's network by its sender: never the client leaving the device's lookups past it.
+    func testLookupBoundPastATunnelServerIsNotTheClients() {
+        XCTAssertNotEqual(Lookups.pastTunnel(server: "1.1.1.1", path: .direct, denied: false, serverInTunnel: true), .system)
+    }
+
     // MARK: LegalWall's own blocks
 
     /// LegalWall's own checks the filter closed stay in the log, for them to read, but aren't
