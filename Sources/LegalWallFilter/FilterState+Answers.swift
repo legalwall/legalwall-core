@@ -32,20 +32,37 @@ extension FilterState {
     /// (`Report.ownLookups`).
     func blockedHiddenName(program: String?) {
         guard let program else { return }
-        lock.withLock {
+        let changed = lock.withLock { () -> Bool in
+            let saved = memory.hiddenBlocked?[program]
             hiddenBlockedAt[program] = Date()
             hiddenBlockedAt = hiddenBlockedAt.filter { -$0.value.timeIntervalSinceNow <= Self.hiddenBlockedFor }
+            guard Self.ownDNSWorthSaving(saved) else { return false }
+            memory.hiddenBlocked = hiddenBlockedAt
+            return true
         }
+        if changed { saveMemory() }
     }
 
     /// Records a program whose connection Always Blocked couldn't judge: its name hidden (ECH) or
     /// not given (QUIC), at an address no system lookup was for. The user is told while it goes on.
     func unseenByClosed(program: String?) {
         guard let program else { return }
-        lock.withLock {
+        let changed = lock.withLock { () -> Bool in
+            let saved = memory.unseenByClosed?[program]
             unseenByClosedAt[program] = Date()
             unseenByClosedAt = unseenByClosedAt.filter { -$0.value.timeIntervalSinceNow <= Self.hiddenBlockedFor }
+            guard Self.ownDNSWorthSaving(saved) else { return false }
+            memory.unseenByClosed = unseenByClosedAt
+            return true
         }
+        if changed { saveMemory() }
+    }
+
+    /// Whether a program's own DNS, seen again, is written to the disk: when new, or last written
+    /// (`saved`) over a minute ago. Its connections come many a second; the ten minutes it is told for
+    /// (`hiddenBlockedFor`) don't need them all.
+    static func ownDNSWorthSaving(_ before: Date?) -> Bool {
+        before.map { -$0.timeIntervalSinceNow > 60 } ?? true
     }
 
     /// How long after its last such connection a program is still told about.

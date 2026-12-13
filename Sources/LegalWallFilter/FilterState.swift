@@ -232,6 +232,11 @@ public final class FilterState: @unchecked Sendable {
         /// Of those, the ones found by their connections, not among the installed apps
         /// (`ClientScan`): the lists hold them back, and the user is told at once.
         var connectingClients: Set<String>?
+        /// The programs with a DNS of their own (`hiddenBlockedAt`, `unseenByClosedAt`), and when
+        /// last: kept through a restart of the filter, which would otherwise tell the user that the
+        /// program stopped using it.
+        var hiddenBlocked: [String: Date]?
+        var unseenByClosed: [String: Date]?
 
         init() {}
 
@@ -250,6 +255,8 @@ public final class FilterState: @unchecked Sendable {
             clientPaths = try? c.decodeIfPresent([String: String].self, forKey: .clientPaths)
             proposedClients = try? c.decodeIfPresent([String: Date].self, forKey: .proposedClients)
             connectingClients = try? c.decodeIfPresent(Set<String>.self, forKey: .connectingClients)
+            hiddenBlocked = try? c.decodeIfPresent([String: Date].self, forKey: .hiddenBlocked)
+            unseenByClosed = try? c.decodeIfPresent([String: Date].self, forKey: .unseenByClosed)
         }
     }
 
@@ -292,6 +299,8 @@ public final class FilterState: @unchecked Sendable {
         events = BlockLog.shared.latest(limit: 50)
         (policy, basicPolicy) = Self.policies(c)
         keepsStoredConfig = saved.foreign
+        hiddenBlockedAt = m.hiddenBlocked ?? [:]
+        unseenByClosedAt = m.unseenByClosed ?? [:]
         if saved.foreign {
             let how = saved.config == nil ? "unreadable, nothing filtered" : "of another version, read in part"
             FilterLog.main.error("config: \(how, privacy: .public); the file kept as it is until the app sends settings")
