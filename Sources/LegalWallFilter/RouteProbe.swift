@@ -175,6 +175,19 @@ public enum RouteProbe {
     /// LegalWall never routes them past the tunnel, so they stay telling.
     public static let samples = ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"]
 
+    /// Ordinary public addresses of the two halves of IPv4 (0/1 and 128/1), two in each: a client
+    /// takes the internet by these halves. Only looked up in the table: nothing is sent.
+    public static let halves = [["1.1.1.1", "8.8.8.8"], ["149.112.112.112", "208.67.222.222"]]
+
+    /// A tunnel takes one half of the internet while the routes leave the other to the device's
+    /// network: two clients that took the halves' routes in turn, one of them gone since
+    /// (`FilterState.Report.partialTunnel`). The filter closes what goes past the tunnel; this only
+    /// tells why.
+    public static var tunnelTakesHalf: Bool {
+        let past = halves.map { half in half.allSatisfy { routed($0).map(isTunnel) == false } }
+        return past[0] != past[1]
+    }
+
     /// Forgets the last second's answer for `ip`: a route of LegalWall's own was just added or
     /// removed for it.
     public static func forget(_ ip: String) {

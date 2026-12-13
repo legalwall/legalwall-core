@@ -57,6 +57,8 @@ extension FilterState {
         public var tunnelUp: Bool
         /// The tunnel carried an answer back (`FilterState.tunnelAnswered`): it works, not only stands.
         public var tunnelWorks = false
+        /// The tunnel takes only one half of the internet (`RouteProbe.tunnelTakesHalf`).
+        public var partialTunnel = false
         /// Connections since the filter started: by why they were let through (`Policy.Reason`), and
         /// "blocked" / "wouldBlock".
         public var counts: [String: Int]
@@ -138,6 +140,7 @@ extension FilterState {
         }
         report.signInBlocked = signInBlockedNow()
         report.chosen = lock.withLock { chosen }
+        report.partialTunnel = tunnelUp && RouteProbe.tunnelTakesHalf
         // No tunnel, or a new one: it waits for an answer of its own.
         report.tunnelWorks = lock.withLock { () -> Bool in
             if !tunnelUp || answeredTunnel != route { answeredTunnel = nil }
