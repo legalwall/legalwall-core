@@ -188,6 +188,8 @@ extension FilterState {
     /// follows. Rare: when a secure connection is first chosen, or the list mode changes without one.
     func waitingChanged() {
         forgetRoutes()
+        // Waiting, the white list closes nothing: names it refused mustn't stay unfound in macOS's cache.
+        if lock.withLock({ waits }) { SystemDNSCache.shared.emptySoon() }
         onRulesChange?()
         AnswerWait.shared.recheck()
         FilterEnvironment.addOn?.rulesChanged()

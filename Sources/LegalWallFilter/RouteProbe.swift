@@ -172,8 +172,9 @@ public enum RouteProbe {
     public static let steeringFlag: Int32 = RTF_PROTO1
 
     /// The addresses `defaultRoute` looks up to tell whether a tunnel takes the internet at large;
-    /// LegalWall never routes them past the tunnel, so they stay telling.
-    public static let samples = ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"]
+    /// LegalWall never routes them past the tunnel, so they stay telling. One of 128/1 too: a tunnel
+    /// left with that half alone takes part of the internet all the same (`tunnelTakesHalf`).
+    public static let samples = ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111", "149.112.112.112"]
 
     /// Ordinary public addresses of the two halves of IPv4 (0/1 and 128/1), two in each: a client
     /// takes the internet by these halves. Only looked up in the table: nothing is sent.

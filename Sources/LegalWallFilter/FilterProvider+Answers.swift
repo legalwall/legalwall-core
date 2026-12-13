@@ -56,9 +56,11 @@ extension FilterProvider {
         return verdict
     }
 
+    /// Only into the tunnel that takes the internet (`RouteProbe.defaultRoute`): another one beside it
+    /// (a second client, a work network's) would take its place, and the main one would seem silent.
     private func watchesAnswer(_ c: Connection, _ flow: NEFilterFlow) -> Bool {
         guard c.path == .tunnel, c.port != "53", let tunnel = c.out, RouteProbe.isTunnel(tunnel),
-              state.awaitsAnswer(through: tunnel) else { return false }
+              state.awaitsAnswer(through: tunnel), RouteProbe.defaultRoute() == tunnel else { return false }
         answeringLock.withLock { answering.insert(tunnel, for: flow.identifier) }
         return true
     }
