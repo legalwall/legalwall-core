@@ -161,6 +161,10 @@ public final class FilterState: @unchecked Sendable {
     /// that carries the default route only stands: a client lays its routes before its server
     /// answers, and the server may never answer.
     var answeredTunnel: String?
+    /// The tunnel a connection or a lookup last went into while it awaited an answer
+    /// (`tunnelTried`). With routes by the black list only the sites on it go there: until one
+    /// does, nothing is known of the tunnel (`Report.tunnelWorks`).
+    var triedTunnel: String?
     /// Programs whose sites Always Blocked couldn't tell, and when last (`unseenByClosed`).
     var unseenByClosedAt: [String: Date] = [:]
     /// The network's sign-in (`NetworkSignIn`): when its connections were last blocked, and the

@@ -70,7 +70,8 @@ extension FilterProvider {
     func waitForFirstBytes(_ c: Connection, _ flow: NEFilterFlow) -> NEFilterNewFlowVerdict {
         if c.canSniff { noteStart(flow) }
         readsFirst(c, flow)
-        return .filterDataVerdict(withFilterInbound: false, peekInboundBytes: 0, filterOutbound: true,
+        let inbound = readsAnswerInbound(c, flow)
+        return .filterDataVerdict(withFilterInbound: inbound, peekInboundBytes: inbound ? 1 : 0, filterOutbound: true,
                                   peekOutboundBytes: c.canSniff ? 4096 : 1)
     }
 

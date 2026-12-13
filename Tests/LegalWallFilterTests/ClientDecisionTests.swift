@@ -26,6 +26,19 @@ final class ClientDecisionTests: FilterTestCase {
         XCTAssertEqual(state.propose(k, signer: "TEAMA", connecting: false), .allowed, "the answer stays")
     }
 
+    /// "Forget": the answer goes and the program awaits one again at once, as it was known.
+    func testForgottenProgramAwaitsAnAnswerAgain() {
+        let k = key()
+        XCTAssertNil(state.propose(k, signer: "TEAMA", path: "/Applications/Client.app", connecting: false))
+        state.decide(k, .ignored)
+        XCTAssertNil(proposed(k))
+        state.forget(k)
+        XCTAssertEqual(proposed(k)?.team, "TEAMA")
+        XCTAssertEqual(proposed(k)?.path, "/Applications/Client.app")
+        XCTAssertFalse(state.secureConnectionApps().contains { $0.id == k && $0.state != .proposed }, "no answer left")
+        XCTAssertNil(state.propose(k, signer: "TEAMA", connecting: true), "its next connection is asked about")
+    }
+
     func testProgramOfNoDeveloperAskedAboutAgainOnceChanged() {
         let k = "/Users/me/bin/client-\(UUID().uuidString)"
         XCTAssertNil(state.propose(k, signer: "code:aa", connecting: false))

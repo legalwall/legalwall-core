@@ -56,13 +56,100 @@ extension FilterProvider {
         return verdict
     }
 
+    /// Where a connection whose answer is read as it comes stands (`readsAnswerInbound`).
+    enum AnswerInbound {
+        /// Its first bytes not judged yet: what comes first (a server speaking first) only passes.
+        case waiting
+        /// Let on into the tunnel, followed for its answer: its first answer tells the tunnel works,
+        /// and both ways go free.
+        case passing
+        /// Judged otherwise at its first bytes: what comes passes, read no more.
+        case other
+    }
+
+    /// How much a connection followed for its answer sends before it goes free all the same.
+    static let answerPass = 1 << 20
+
+    /// A web connection read at its first bytes (for its way, or for its site's name), into the
+    /// tunnel that takes the internet before any answer came back through it: the reports of its
+    /// statistics count no bytes received, as only what it sends is read then, so what it receives
+    /// is read too, till the first answer. Only while the tunnel awaits one.
+    func readsAnswerInbound(_ c: Connection, _ flow: NEFilterFlow) -> Bool {
+        guard c.path == nil || c.path == .tunnel, c.canSniff, !c.udp, let tunnel = c.out, RouteProbe.isTunnel(tunnel),
+              state.awaitsAnswer(through: tunnel), RouteProbe.defaultRoute() == tunnel else { return false }
+        answeringLock.withLock { answerInbound.insert(.waiting, for: flow.identifier) }
+        return true
+    }
+
+    /// Its first bytes are being judged: whether its answer was to be read.
+    func answerInboundJudged(_ flow: NEFilterFlow) -> Bool {
+        answeringLock.withLock {
+            guard answerInbound[flow.identifier] == .waiting else { return false }
+            answerInbound.insert(.other, for: flow.identifier)
+            return true
+        }
+    }
+
+    /// Let on into the tunnel and followed for its answer (`watchesAnswer`): its data passes, its
+    /// answer is read. Nil when it isn't followed. A connection kept for its site's country goes
+    /// on as kept (`keptForSites`), its answer read all the same.
+    func answerInboundPassing(_ flow: NEFilterFlow, count: Int) -> NEFilterDataVerdict? {
+        answeringLock.withLock { () -> NEFilterDataVerdict? in
+            guard answering[flow.identifier] != nil else { return nil }
+            answerInbound.insert(.passing, for: flow.identifier)
+            return NEFilterDataVerdict(passBytes: count + Self.answerPass, peekBytes: 1)
+        }
+    }
+
+    /// It sent `answerPass` with no answer: free.
+    func answerInboundPassed(_ flow: NEFilterFlow) -> Bool {
+        answeringLock.withLock {
+            guard answerInbound[flow.identifier] == .passing else { return false }
+            _ = answerInbound.removeValue(forKey: flow.identifier)
+            return true
+        }
+    }
+
+    /// Bytes received by a connection whose answer is read: the first answer through its tunnel.
+    func answerArrived(_ flow: NEFilterFlow, _ bytes: Data) -> NEFilterDataVerdict? {
+        let (stands, tunnel) = answeringLock.withLock { () -> (AnswerInbound?, String?) in
+            let stands = answerInbound[flow.identifier]
+            guard stands == .passing else { return (stands, nil) }
+            _ = answerInbound.removeValue(forKey: flow.identifier)
+            return (stands, answering.removeValue(forKey: flow.identifier))
+        }
+        switch stands {
+        case nil: return nil
+        case .waiting?: return NEFilterDataVerdict(passBytes: bytes.count, peekBytes: 1)
+        case .other?: return NEFilterDataVerdict(passBytes: bytes.count + (1 << 30), peekBytes: 1)
+        case .passing?:
+            if let tunnel, !bytes.isEmpty { state.tunnelAnswered(through: tunnel) }
+            // Kept for its site's country (`siteRecheck`): what it sends is still read.
+            if siteFlowLock.withLock({ siteFlows[flow.identifier] }) != nil {
+                return NEFilterDataVerdict(passBytes: bytes.count + (1 << 30), peekBytes: 1)
+            }
+            return .allow()
+        }
+    }
+
     /// Only into the tunnel that takes the internet (`RouteProbe.defaultRoute`): another one beside it
     /// (a second client, a work network's) would take its place, and the main one would seem silent.
     private func watchesAnswer(_ c: Connection, _ flow: NEFilterFlow) -> Bool {
         guard c.path == .tunnel, c.port != "53", let tunnel = c.out, RouteProbe.isTunnel(tunnel),
               state.awaitsAnswer(through: tunnel), RouteProbe.defaultRoute() == tunnel else { return false }
         answeringLock.withLock { answering.insert(tunnel, for: flow.identifier) }
+        state.tunnelTried(through: tunnel)
         return true
+    }
+
+    /// A lookup into the tunnel that takes the internet: no answer of its counts, a client may give
+    /// those itself, but it is a try (`FilterState.tunnelTried`). With a client whose server is
+    /// silent, the names are often all that goes into the tunnel: no lookup answered, no site is
+    /// asked for.
+    func lookupTried(_ c: Connection) {
+        guard c.path == .tunnel, let tunnel = c.out, RouteProbe.isTunnel(tunnel),
+              state.awaitsAnswer(through: tunnel), RouteProbe.defaultRoute() == tunnel else { return }
+        state.tunnelTried(through: tunnel)
     }
 
     func namesFirst(_ c: Connection, _ socket: NEFilterSocketFlow, _ flow: NEFilterFlow) -> Bool {

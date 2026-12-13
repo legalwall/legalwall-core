@@ -230,6 +230,21 @@ extension FilterState {
         return taken
     }
 
+    /// The user's "Forget": the answer goes, and the program awaits one again at once, with what was
+    /// known of it (its developer, its file). macOS's own VPN is left out: forgotten, it is allowed
+    /// again at its next connection (`sawNativeVPN`).
+    public func forget(_ id: String) {
+        let kept = lock.withLock { (team: memory.clientTeams?[id], path: memory.clientPaths?[id]) }
+        decide(id, nil)
+        guard !SecureConnectionApp.isNative(id) else { return }
+        lock.withLock {
+            memory.proposedClients = (memory.proposedClients ?? [:]).merging([id: Date()]) { $1 }
+            if let team = kept.team { memory.clientTeams = (memory.clientTeams ?? [:]).merging([id: team]) { $1 } }
+            if let path = kept.path { memory.clientPaths = (memory.clientPaths ?? [:]).merging([id: path]) { $1 } }
+        }
+        saveMemory()
+    }
+
     /// The user's answer: allowed or ignored; nil forgets the program, and its next connection
     /// proposes it again. What was learned of its servers goes unless it is allowed.
     public func decide(_ id: String, _ decision: SecureConnectionApp.State?) {

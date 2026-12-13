@@ -131,6 +131,10 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
     /// (`watchesAnswer`), by flow: the tunnel each went into.
     var answering = FlowTable<String>()
 
+    /// Connections whose answer is read as it comes, since their way showed only at their first
+    /// bytes (`readsAnswerInbound`), by where they stand. Under `answeringLock`.
+    var answerInbound = FlowTable<AnswerInbound>()
+
     let answeringLock = NSLock()
 
     struct Learning {
@@ -363,6 +367,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         if let addOn, addOn.readsAnswers, let ip = c.ip, let host = Self.givenName(socket), !Lookups.sentByResolver(socket) {
             addOn.named(host: host, address: ip)
         }
+        if Lookups.isLookup(socket), Lookups.asker(socket).app.pid != Self.ownPID { lookupTried(c) }
         if Lookups.isLookup(socket), state.checksLookups {
             // A VPN client's: let go whole. Otherwise every message is judged as it goes: a socket
             // may ask several, and one sent into the tunnel may find it gone at its next message,
@@ -400,8 +405,10 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
             if let gated = siteAtStart(c, reason, socket, flow) { return gated }
             note(reason, c)
             if reason == .off, let kept = keptThroughPause(c, socket, flow) { return reported(kept, c, flow) }
-            let base: NEFilterNewFlowVerdict = namesFirst(c, socket, flow)
-                ? .filterDataVerdict(withFilterInbound: false, peekInboundBytes: 0, filterOutbound: true, peekOutboundBytes: 4096)
+            let names = namesFirst(c, socket, flow)
+            let inbound = names && readsAnswerInbound(c, flow)
+            let base: NEFilterNewFlowVerdict = names
+                ? .filterDataVerdict(withFilterInbound: inbound, peekInboundBytes: inbound ? 1 : 0, filterOutbound: true, peekOutboundBytes: 4096)
                 : .allow()
             let verdict = answerWatched(reported(base, c, flow), c, flow)
             return guarded(verdict, reason, c, socket, refused: { .drop() }) { .pause() }
@@ -439,6 +446,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         _ = pausedFlowLock.withLock { pausedFlows.removeValue(forKey: flow.identifier) }
         _ = takeStart(flow)
         _ = state.takeOwnProbe(flow.identifier)
+        _ = answeringLock.withLock { answerInbound.removeValue(forKey: flow.identifier) }
         proxyLock.withLock {
             proxyFlows[flow.identifier] = nil
             proxyNext[flow.identifier] = nil
@@ -451,6 +459,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         guard let socket = flow as? NEFilterSocketFlow else { return .allow() }
         if let f = siteFlowLock.withLock({ siteFlows[flow.identifier] }) { return siteRecheck(f, flow, offset, readBytes) }
         if let f = pausedFlowLock.withLock({ pausedFlows[flow.identifier] }) { return afterPause(f, socket, flow, offset, readBytes) }
+        if answerInboundPassed(flow) { return .allow() }
         if state.takeOwnProbe(flow.identifier) { return ownProbeBytes(socket, readBytes) }
         if let pf = proxyLock.withLock({ proxyFlows.removeValue(forKey: flow.identifier) }) { return proxyBytes(pf, socket, readBytes) }
         if let next = proxyLock.withLock({ proxyNext.removeValue(forKey: flow.identifier) }) {
@@ -465,6 +474,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
             }
             // A name hidden in the bytes (ECH) is the provider's, not the site's: not told.
             if let host, !HostSniffer.hidesName(in: readBytes), let ip = Flows.remote(socket)?.host { addOn?.named(host: host, address: ip) }
+            if answerInboundJudged(flow), let passing = answerInboundPassing(flow, count: readBytes.count) { return passing }
             return .allow()
         }
         if let server = learningLock.withLock({ learning.removeValue(forKey: flow.identifier) }) {
@@ -570,6 +580,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         // The bytes so far may not reach the site's name yet (a ClientHello written in parts): the
         // rest is waited for, so a black-listed site isn't judged nameless.
         if host == nil, HostSniffer.needsMore(readBytes) { return NEFilterDataVerdict(passBytes: 0, peekBytes: 16_384) }
+        let readsAnswer = answerInboundJudged(flow)
         // A name hidden in the bytes (ECH): the one the system gave, if any, is the site's.
         let system = Self.givenName(socket)
         let hides = host != nil && HostSniffer.hidesName(in: readBytes)
@@ -598,8 +609,11 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         if case .allow(let reason) = c.decision {
             note(reason, c)
             let names = hides && system == nil ? hiddenSiteNames(c) : siteNames(c)
-            let on = keptForSites(c, reason, names: names, flow, end: offset + readBytes.count, count: readBytes.count) ?? .allow()
-            return guarded(answerWatched(reported(on, c, flow), c, flow), reason, c, socket, refused: { .drop() }) { .pause() }
+            let kept = keptForSites(c, reason, names: names, flow, end: offset + readBytes.count, count: readBytes.count)
+            var verdict = answerWatched(reported(kept ?? .allow(), c, flow), c, flow)
+            // Kept for its site's country, it goes on as kept; its answer is read all the same.
+            if readsAnswer, let passing = answerInboundPassing(flow, count: readBytes.count), kept == nil { verdict = passing }
+            return guarded(verdict, reason, c, socket, refused: { .drop() }) { .pause() }
         }
         if c.decision == .refuse {
             if recognizeVPNServer(c, udp: true) { return .allow() }
@@ -626,6 +640,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
     }
 
     public override func handleInboundData(from flow: NEFilterFlow, readBytesStartOffset offset: Int, readBytes: Data) -> NEFilterDataVerdict {
+        if let verdict = answerArrived(flow, readBytes) { return verdict }
         guard let socket = flow as? NEFilterSocketFlow, Lookups.isLookup(socket) else { return .allow() }
         Lookups.learn(from: readBytes, tcp: socket.socketProtocol == IPPROTO_TCP, flow: socket.identifier)
         return NEFilterDataVerdict(passBytes: readBytes.count, peekBytes: 4096)

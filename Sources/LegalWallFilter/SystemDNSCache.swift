@@ -15,9 +15,11 @@ final class SystemDNSCache: @unchecked Sendable {
     private let lock = NSLock()
     private var pending = false
 
-    /// Empties it a second later: a burst of changes empties it once.
+    /// Empties it a second later: a burst of changes empties it once. Not while another filter
+    /// (LegalWall Lite) filters instead: this one refused nothing meanwhile, and emptying it only
+    /// sends every name to be looked up anew.
     func emptySoon() {
-        guard !FilterEnvironment.current.sandboxed else { return }
+        guard !FilterEnvironment.current.sandboxed, !FilterState.shared.yields else { return }
         guard lock.withLock({ () -> Bool in defer { pending = true }; return !pending }) else { return }
         queue.asyncAfter(deadline: .now() + 1) { [self] in
             lock.withLock { pending = false }

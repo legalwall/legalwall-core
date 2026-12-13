@@ -56,7 +56,8 @@ extension FilterState {
         public var route: String?
         public var tunnelUp: Bool
         /// The tunnel carried an answer back (`FilterState.tunnelAnswered`): it works, not only stands.
-        public var tunnelWorks = false
+        /// Nil with routes by the black list while nothing went into it (`FilterState.triedTunnel`).
+        public var tunnelWorks: Bool?
         /// The tunnel takes only one half of the internet (`RouteProbe.tunnelTakesHalf`).
         public var partialTunnel = false
         /// Connections since the filter started: by why they were let through (`Policy.Reason`), and
@@ -141,10 +142,15 @@ extension FilterState {
         report.signInBlocked = signInBlockedNow()
         report.chosen = lock.withLock { chosen }
         report.partialTunnel = tunnelUp && RouteProbe.tunnelTakesHalf
-        // No tunnel, or a new one: it waits for an answer of its own.
-        report.tunnelWorks = lock.withLock { () -> Bool in
+        // No tunnel, or a new one: it waits for an answer of its own. With routes by the black list
+        // only the sites on it go there: while nothing has, nothing is known of it. Elsewhere almost
+        // everything goes there, and a tunnel no answer came back through is a silent one.
+        let idles = FilterEnvironment.addOn?.readsAnswers == true && current.listMode == .blocklist
+        report.tunnelWorks = lock.withLock { () -> Bool? in
             if !tunnelUp || answeredTunnel != route { answeredTunnel = nil }
-            return answeredTunnel != nil
+            if !tunnelUp || triedTunnel != route { triedTunnel = nil }
+            if answeredTunnel != nil { return true }
+            return idles && triedTunnel == nil ? nil : false
         }
         let proxies = ProxyWatch.shared.state()
         report.proxyClient = proxies.client
@@ -161,6 +167,11 @@ extension FilterState {
             return answeredTunnel != tunnel
         }
         if first { FilterLog.main.notice("first answer through the tunnel") }
+    }
+
+    /// A connection went into `tunnel`, followed for its answer (`Report.tunnelWorks`).
+    func tunnelTried(through tunnel: String) {
+        lock.withLock { triedTunnel = tunnel }
     }
 
     /// Connections into `tunnel` are read for its first answer until one comes.

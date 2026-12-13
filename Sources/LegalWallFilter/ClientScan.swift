@@ -9,13 +9,15 @@ import LegalWallRules
 /// minute after the filter starts, then about hourly. A client without such a provider (its service
 /// builds the tunnel as root) is proposed once it holds a tunnel (`TunnelOwners`), or, in a sandbox,
 /// once its connection is held back.
-enum ClientScan {
+public enum ClientScan {
     private static let folders = ["/Applications", "/Applications/Utilities"]
     private static let queue = DispatchQueue(label: "client-scan", qos: .background)
     nonisolated(unsafe) private static var timer: DispatchSourceTimer?
     private static let lock = NSLock()
     nonisolated(unsafe) private static var scanned = false
     nonisolated(unsafe) private static var asked = false
+    /// A look skipped while another filter was active: taken once this one filters again.
+    nonisolated(unsafe) private static var owed = false
 
     /// The apps have been looked through once since the filter started; until then the user is
     /// told the search goes on, not that nothing was found.
@@ -39,9 +41,17 @@ enum ClientScan {
         }
     }
 
+    /// Another filter (LegalWall Lite) stopped filtering: the look skipped meanwhile is taken now,
+    /// so the VPN clients installed are proposed without waiting for the next hour.
+    public static func yieldEnded() {
+        guard lock.withLock({ () -> Bool in defer { owed = false }; return owed }) else { return }
+        queue.async { run() }
+    }
+
     private static func run() {
-        // While another filter is active this one proposes nothing; the search counts as done.
-        guard !FilterState.shared.yields else { lock.withLock { scanned = true }; return }
+        // While another filter is active this one proposes nothing; the search counts as done, and
+        // is owed for when it ends (`yieldEnded`).
+        guard !FilterState.shared.yields else { lock.withLock { scanned = true; owed = true }; return }
         let state = FilterState.shared
         var found: [String] = []
         for folder in folders {
