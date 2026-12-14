@@ -663,10 +663,10 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         }
         let name = Lookups.name(in: message, tcp: tcp)
         if Lookups.refusesDiscovery(name, server: Flows.remote(socket)?.host) { return .drop() }
-        var path = Connection.path(of: socket)
-        // Into the tunnel by the routes of the last second: asked again of this moment's, as a
-        // tunnel that has just dropped would send this message out directly.
-        if path == .tunnel { path = Connection.path(of: socket, fresh: true) }
+        // By the routes of this moment, not the last second's. A tunnel that has just dropped would
+        // send this message out directly. One that has just come back takes it in; and once refused,
+        // the socket is dead for good, while macOS's resolver keeps asking on it for minutes.
+        let path = Connection.path(of: socket, fresh: true)
         let pass = NEFilterDataVerdict(passBytes: message.count, peekBytes: tcp ? 2 : 1024)
         switch Lookups.decide(name: name, path: path, asker: asker) {
         case .allow(let reason):
