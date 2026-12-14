@@ -29,6 +29,13 @@ public final class BlockLog: @unchecked Sendable {
     /// Today's blocks, counted as they come; read from today's file once a day.
     private var countDay = ""
     private var count = 0
+    /// Changes whenever files lose records (a day trimmed, the log cleared): what was read of them
+    /// before no longer adds up.
+    private var edition = 0
+    /// The groups (`groups`), kept between requests and read on from where the files ended.
+    private let grouping = DispatchQueue(label: "block-log-groups")
+    private var gathered: BlockGroups?
+    private var groupsAsked = Date.distantPast
 
     public convenience init(folder: URL?) {
         self.init(folder: folder, mostPerDay: Self.mostPerDay)
@@ -114,6 +121,7 @@ public final class BlockLog: @unchecked Sendable {
         // From the first whole record within the newest half.
         let from = data.index(data.endIndex, offsetBy: -(mostPerDay / 2))
         guard let end = data[data.index(before: from)...].firstIndex(of: 0x0A) else { return }
+        edition += 1
         try? data[data.index(after: end)...].write(to: file, options: .atomic)
     }
 
@@ -195,6 +203,56 @@ public final class BlockLog: @unchecked Sendable {
         return merged.sorted { $0.time < $1.time }
     }
 
+    // MARK: Groups
+
+    /// The blocks of all the days, one group for each site, program and reason, the latest first; at
+    /// most `limit`. The files are read outside the log's own queue, so a long log doesn't hold up
+    /// the filter's status; what was read is kept for the next request for a while (`groupsKept`).
+    public func groups(limit: Int) -> [BlockGroup] {
+        grouping.sync {
+            let (files, edition) = listing()
+            var groups = gathered.flatMap { $0.holds(files, edition: edition) ? $0 : nil } ?? BlockGroups(edition: edition)
+            groups.read(files)
+            gathered = groups
+            groupsAsked = Date()
+            grouping.asyncAfter(deadline: .now() + Self.groupsKept) { [self] in
+                if Date().timeIntervalSince(groupsAsked) >= Self.groupsKept - 1 { gathered = nil }
+            }
+            return groups.latest(limit)
+        }
+    }
+
+    /// How long the groups stay in memory after the last request for them.
+    static let groupsKept: TimeInterval = 60
+
+    /// The records of one group, newest first, merged as in `records`.
+    public func records(target: String, app: String?, why: String) -> [FilterEvent] {
+        let name = Data(target.utf8)
+        let days = BlockFile.each(listing().files[...]) { _, file -> [FilterEvent] in
+            let decoder = JSONDecoder()
+            return (file.read(from: 0) ?? Data()).split(separator: 0x0A).compactMap { line in
+                // Only the lines that name the site are decoded: the log may be long.
+                guard line.range(of: name) != nil, let e = try? decoder.decode(FilterEvent.self, from: line) else { return nil }
+                return e.target == target && e.app == app && e.why == why ? e : nil
+            }
+        }
+        let events = days.flatMap { $0 }
+        return Self.merged(events).reversed()
+    }
+
+    /// The days' files as they are now, the oldest first, with everything waiting written to them.
+    private func listing() -> (files: [BlockFile], edition: Int) {
+        queue.sync {
+            write()
+            guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return ([], edition) }
+            let files = names.filter { $0.hasSuffix(".jsonl") }.sorted().map { name in
+                let url = folder.appendingPathComponent(name)
+                return BlockFile(url: url, size: (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0)
+            }
+            return (files, edition)
+        }
+    }
+
     /// Closes the day's file before the files are taken off the disk (`FilterState.holdFiles`).
     func closeFile() {
         queue.sync {
@@ -217,6 +275,7 @@ public final class BlockLog: @unchecked Sendable {
             handleDay = ""
             countDay = Self.day(Date())
             count = 0
+            edition += 1
             guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
             for name in names { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
         }

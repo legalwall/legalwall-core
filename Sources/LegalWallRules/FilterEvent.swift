@@ -77,3 +77,16 @@ public struct FilterEvent: Codable, Equatable, Sendable {
         return parts.compactMap { $0 }.joined(separator: ",")
     }
 }
+
+/// The blocks of one site by one program for one reason over the days the log keeps.
+public struct BlockGroup: Codable, Equatable, Sendable {
+    /// The latest of them, with the count of them all.
+    public var latest: FilterEvent
+    /// How many records of the log they are: repeats within a minute are one.
+    public var records: Int
+
+    public init(latest: FilterEvent, records: Int) {
+        self.latest = latest
+        self.records = records
+    }
+}
