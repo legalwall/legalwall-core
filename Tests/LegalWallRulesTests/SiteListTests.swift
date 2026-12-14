@@ -207,4 +207,81 @@ final class SiteListTests: XCTestCase {
         XCTAssertEqual(SiteList.entries(in: ".ru *.ru .рф"), [".ru", ".xn--p1ai"])
         XCTAssertEqual(SiteList.readable(".xn--p1ai"), ".рф")
     }
+
+    /// An exception takes a site and its subdomains off a wider entry; the nearest name decides.
+    func testExceptions() {
+        let list = SiteList(text: ".ru\nexample.com\n!shop.example.com\n!example.ru\nnews.example.ru\n!пример.рф .рф")
+        for host in ["other.ru", "example.com", "www.example.com", "news.example.ru", "a.news.example.ru", "notexample.ru"] {
+            XCTAssertTrue(list.contains(host: host), host)
+        }
+        for host in ["example.ru", "www.example.ru", "WWW.Example.RU.", "shop.example.com", "a.shop.example.com", "xn--e1afmkfd.xn--p1ai"] {
+            XCTAssertFalse(list.contains(host: host), host)
+        }
+        XCTAssertEqual(list.count, 7)
+        XCTAssertFalse(list.isEmpty)
+        XCTAssertNotEqual(list, SiteList(text: ".ru example.com news.example.ru .рф"))
+        // Exceptions alone put nothing on a list.
+        let alone = SiteList(text: "!example.com")
+        XCTAssertTrue(alone.isEmpty)
+        XCTAssertFalse(alone.hasNames)
+        XCTAssertEqual(alone.count, 1)
+    }
+
+    /// The same name on the list and an exception: the first stands, the user's own before a
+    /// subscription's.
+    func testTheFirstOfASiteAndItsExceptionStands() {
+        XCTAssertFalse(SiteList(text: "!example.com\nexample.com").contains(host: "example.com"))
+        XCTAssertTrue(SiteList(text: "example.com\n!example.com").contains(host: "www.example.com"))
+        var config = FilterConfig()
+        config.listText = "example.ru"
+        config.linkListText = ".ru\n!example.ru\n!example.su\n.su"
+        XCTAssertTrue(config.policy().list.contains(host: "example.ru"))
+        XCTAssertFalse(config.policy().list.contains(host: "example.su"))
+        config.listText = "!other.ru"
+        config.linkListText = ".ru\nother.ru"
+        XCTAssertFalse(config.policy().list.contains(host: "other.ru"))
+    }
+
+    func testExceptionsAsEntries() {
+        XCTAssertEqual(SiteList.entries(in: "!example.com\n!*.Example.ORG, !.ru # why\na.test !b.test\n!c.test d.test\n\t!пример.рф"),
+                       ["!example.com", "!example.org", "!.ru", "a.test", "!b.test", "!c.test", "d.test", "!xn--e1afmkfd.xn--p1ai"])
+        XCTAssertEqual(SiteList.readable("!xn--e1afmkfd.xn--p1ai"), "!пример.рф")
+        XCTAssertEqual(SiteList.entries(in: SiteList.entries(in: "!example.com\n.ru").joined(separator: "\n")), ["!example.com", ".ru"])
+        for word in ["!", "!!example.com", "!203.0.113.7", "!203.0.113.0/24", "!2001:db8::1", "!example", "!https://example.com",
+                     "!example.com/path", "!||example.com^", "!@@||example.com^", "!+example.com", "!*"] {
+            XCTAssertNil(SiteList.entry(Substring(word)), word)
+        }
+        XCTAssertEqual(SiteList.opposite("example.com"), "!example.com")
+        XCTAssertEqual(SiteList.opposite("!example.com"), "example.com")
+        XCTAssertEqual(SiteList.opposite(".ru"), "!.ru")
+        XCTAssertNil(SiteList.opposite("203.0.113.0/24"))
+        XCTAssertNil(SiteList.opposite("2001:db8::/32"))
+    }
+
+    /// The comments of ad-blocking lists stay comments, whatever they name.
+    func testCommentsOfAdBlockingListsAreNoExceptions() {
+        for line in ["! example.com", "!Title: example.com", "!||example.com^", "!https://example.com/list.txt", "!#include example.com",
+                     "!example.com is gone", "!+ example.com", "!---------", "!##.example.com", "!"] {
+            XCTAssertEqual(SiteList.entries(in: line + "\nnext.test"), ["next.test"], line)
+        }
+    }
+
+    /// Rules: an exception is judged as any site off the list, in each list.
+    func testExceptionsInTheRules() {
+        func decide(_ p: Policy, _ host: String, _ path: Policy.Path = .direct) -> Policy.Decision {
+            p.decide(host: host, ip: "203.0.113.9", path: path, canSniff: false)
+        }
+        let list = SiteList(text: ".ru\n!example.ru")
+        let white = Policy(mode: .enforce, listMode: .allowlist, list: list)
+        XCTAssertEqual(decide(white, "other.ru"), .allow(.listed))
+        XCTAssertEqual(decide(white, "www.example.ru"), .block)
+        XCTAssertEqual(decide(white, "www.example.ru", .tunnel), .allow(.tunnel))
+        XCTAssertEqual(white.decideLookup(name: "example.ru", path: .direct), .block)
+        let black = Policy(mode: .enforce, listMode: .blocklist, blockList: list)
+        XCTAssertEqual(decide(black, "other.ru"), .block)
+        XCTAssertEqual(decide(black, "example.ru"), .allow(.unlisted))
+        let closed = Policy(mode: .enforce, listMode: .blocklist, closed: list)
+        XCTAssertEqual(decide(closed, "other.ru", .tunnel), .block)
+        XCTAssertEqual(decide(closed, "example.ru", .tunnel), .allow(.unlisted))
+    }
 }

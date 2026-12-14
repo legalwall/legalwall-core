@@ -11,14 +11,20 @@ import Foundation
 /// and tools use (`entry(_:)`): `example.com`, `.example.com`, `*.example.com`, `domain:example.com`,
 /// `||example.com^`, a link, `пример.рф`, a zone `.ru` (`*.ru`, `.рф`), `203.0.113.7`,
 /// `203.0.113.0/24`, `2001:db8::/32`.
+///
+/// An exception is a name with `!` right before it (`!shop.example.com`): the site and its subdomains
+/// are off the list although a wider entry, a domain above it or its zone, is on it.
 public struct SiteList: Sendable, Equatable {
     /// The domains, lowercased, each standing for itself and all its subdomains; a zone by its one
     /// label ("ru"), standing for every site in it.
     public private(set) var domains: Set<String> = []
+    /// The exceptions, kept as `domains` are: of the names above a host, the nearest one decides.
+    public private(set) var exceptions: Set<String> = []
     private var v4: [ClosedRange<UInt32>] = []          // merged and sorted, for binary search
     private var v6: [ClosedRange<Address6>] = []        // the same
 
-    public var count: Int { domains.count + v4.count + v6.count }
+    public var count: Int { domains.count + exceptions.count + v4.count + v6.count }
+    /// Nothing is on it: exceptions alone put nothing on a list.
     public var isEmpty: Bool { domains.isEmpty && v4.isEmpty && v6.isEmpty }
 
     /// The addresses on the list as networks, each an address and its prefix length: the form a
@@ -107,6 +113,8 @@ public struct SiteList: Sendable, Equatable {
         add(text: text)
     }
 
+    /// Of a name both on the list and an exception, the first one met stands: the user's own entries
+    /// come before the subscriptions' (`FilterConfig.joined`).
     public mutating func add(text: String) {
         var ranges4 = v4, ranges6 = v6
         for word in Self.words(in: text) {
@@ -114,8 +122,14 @@ public struct SiteList: Sendable, Equatable {
             // A name has a letter or a hyphen in its last label; an address never does.
             if entry.contains(":"), let r = Self.range6(entry) { ranges6.append(r) }
             else if entry.utf8.last.map({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }) == true, let r = Self.range4(entry) { ranges4.append(r) }
-            else if entry.hasPrefix(".") { domains.insert(String(entry.dropFirst())) }
-            else { domains.insert(entry) }
+            else {
+                let isException = entry.hasPrefix("!")
+                var name = entry.dropFirst(isException ? 1 : 0)
+                if name.hasPrefix(".") { name = name.dropFirst() }
+                let key = String(name)
+                if isException { if !domains.contains(key) { exceptions.insert(key) } }
+                else if !exceptions.contains(key) { domains.insert(key) }
+            }
         }
         v4 = Self.merge(ranges4) { $0 == .max ? nil : $0 + 1 }
         v6 = Self.merge(ranges6) { $0.next }
@@ -132,7 +146,8 @@ public struct SiteList: Sendable, Equatable {
 
     /// The words of a text that may be entries: parted by new lines, spaces, tabs, commas and
     /// semicolons; "#" starts a comment to the end of its line. A line starting with "!" is a comment
-    /// as a whole, as in ad-blocking lists, whose comments often hold links. A line of an ad
+    /// as a whole, as in ad-blocking lists, whose comments often hold links, unless it is a line of
+    /// entries that starts with an exception (`startsWithException`). A line of an ad
     /// blocker's rule for a page's look (`example.com##.banner`, `a.com,b.com#@#.x`: "#" right after a
     /// word, followed by "#" or by "@", "?", "$", "%" and "#") has no entries: its sites are where the
     /// rule applies, not sites to close.
@@ -156,7 +171,7 @@ public struct SiteList: Sendable, Equatable {
                 lineStart = true
                 lineWords = out.count
             } else if comment {
-            } else if c == "#" || (c == "!" && lineStart) {
+            } else if c == "#" || (c == "!" && lineStart && !startsWithException(scalars[i...])) {
                 let looks = c == "#" && word != nil && isLookRule(scalars, after: i)
                 end()
                 if looks { out.removeLast(out.count - lineWords) }
@@ -171,6 +186,16 @@ public struct SiteList: Sendable, Equatable {
         }
         end()
         return out
+    }
+
+    /// At a line's "!": the line is entries, an exception first (`!shop.example.com`), not a comment
+    /// (`! Title: …`, `!||example.com^`, `!#include …`): every word of it is an entry.
+    private static func startsWithException(_ rest: Substring.UnicodeScalarView) -> Bool {
+        let line = rest.prefix { !($0 == "\n" || $0 == "\r" || $0.value >= 0x0B && $0.value <= 0x0C || $0 == "\u{85}" || $0 == "\u{2028}" || $0 == "\u{2029}") }
+        let words = Substring(line).prefix { $0 != "#" }
+            .split { $0 == " " || $0 == "\t" || $0 == "," || $0 == ";" || $0.isWhitespace }
+        guard let first = words.first, entry(first) != nil else { return false }
+        return words.dropFirst().allSatisfy { entry($0) != nil }
     }
 
     /// At a "#" right after a word: the marker of a rule for a page's look, "##", "#@#", "#?#",
@@ -198,7 +223,14 @@ public struct SiteList: Sendable, Equatable {
     /// (`0.0.0.0`, `127.0.0.1`, `::`, `::1`: what hosts files point names to) aren't entries.
     /// A zone is one label marked as a zone by `.`, `*.`, `+.` or `domain:` before it, and kept with
     /// its dot (`.ru`, `.рф` → `.xn--p1ai`): a bare word ("router") stays no entry.
+    /// An exception keeps its "!"; it is a plain name or a zone, not an address nor any other notation.
     public static func entry(_ raw: Substring) -> String? {
+        if raw.utf8.first == UInt8(ascii: "!") {
+            let name = raw.dropFirst()
+            guard name.unicodeScalars.allSatisfy({ $0.value >= 0x80 || $0.properties.isAlphabetic || "0"..."9" ~= $0 || "-_.*".unicodeScalars.contains($0) }),
+                  let entry = entry(name), !isAddress(entry) else { return nil }
+            return "!" + entry
+        }
         // Most words of a list are plain names already.
         if raw.utf8.allSatisfy(isPlainNameByte), raw.utf8.first != UInt8(ascii: "."),
            raw.utf8.contains(where: { $0 >= UInt8(ascii: "a") || $0 == UInt8(ascii: "-") }), isDomain(raw) {
@@ -302,15 +334,24 @@ public struct SiteList: Sendable, Equatable {
         return ascii.map { $0! }.joined(separator: ".")
     }
 
+    /// The entry that says the opposite of `entry`: of a site, its exception; of an exception, the
+    /// site. Both on one list, the second would say nothing. nil for an address.
+    public static func opposite(_ entry: String) -> String? {
+        if entry.hasPrefix("!") { return String(entry.dropFirst()) }
+        return isAddress(entry) ? nil : "!" + entry
+    }
+
     /// An entry as people read it: labels in Punycode back in their own script (`xn--p1ai` → `рф`).
     public static func readable(_ entry: String) -> String {
         guard entry.contains("xn--") else { return entry }
+        if entry.hasPrefix("!") { return "!" + readable(String(entry.dropFirst())) }
         return entry.split(separator: ".", omittingEmptySubsequences: false).map { label in
             label.hasPrefix("xn--") ? Punycode.decode(String(label.dropFirst(4))) ?? String(label) : String(label)
         }.joined(separator: ".")
     }
 
-    /// The host or any of its parents is listed: `mail.example.com` matches `example.com`.
+    /// The host or any of its parents is listed: `mail.example.com` matches `example.com`. Of the
+    /// host and its parents, the nearest on the list or among its exceptions decides.
     public func contains(host: String) -> Bool {
         guard !domains.isEmpty else { return false }
         // Lower case already, as nearly always: not lowered again. A name in its own script (a
@@ -320,7 +361,9 @@ public struct SiteList: Sendable, Equatable {
         if name.hasSuffix(".") { name.removeLast() }
         var rest = Substring(name)
         while true {
-            if domains.contains(String(rest)) { return true }
+            let part = String(rest)
+            if domains.contains(part) { return true }
+            if !exceptions.isEmpty, exceptions.contains(part) { return false }
             guard let dot = rest.utf8.firstIndex(of: UInt8(ascii: ".")) else { return false }
             rest = rest[rest.utf8.index(after: dot)...]
         }

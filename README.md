@@ -160,16 +160,24 @@ from `FilterEnvironment`.
 ### List format
 
 A list is plain text. Entries are separated by line breaks, spaces, tabs, commas or semicolons.
-`#` starts a comment that runs to the end of the line; so does `!` at the start of a line. Each
-entry may be written in any of the forms that other lists and tools use:
+`#` starts a comment that runs to the end of the line; so does `!` at the start of a line, unless
+the line holds entries, the first of them an exception. Each entry may be written in any of the
+forms that other lists and tools use:
 
 | Entry | Covers |
 |---|---|
 | `example.com`, `.example.com`, `*.example.com`, `+.example.com`, `domain:example.com`, `full:example.com`, `\|\|example.com^`, a link | the name and all its subdomains |
 | `пример.рф` | the same, in any script (read as Punycode) |
 | `.ru`, `*.ru`, `.рф` | a zone: every site under a top-level domain |
+| `!shop.example.com`, `!.ru` | an exception: the name and its subdomains, or the zone, are off the list although a wider entry is on it |
 | `203.0.113.7`, `2001:db8::1` | one address |
 | `203.0.113.0/24`, `2001:db8::/32` | a network no wider than /8 (IPv4) or /16 (IPv6); a wider one covers a large part of the internet and is ignored |
+
+Of a site's name and the names above it, the nearest one on the list decides, so an exception may
+have an entry of its own under it: with `.ru`, `!example.ru` and `news.example.ru`, every site in
+the zone is listed but example.ru, and news.example.ru is listed. Of a name listed both as an entry
+and as an exception, the first one counts; the user's own entries come before the subscriptions'.
+An exception is a name or a zone, not an IP address.
 
 ### The order of decisions
 
