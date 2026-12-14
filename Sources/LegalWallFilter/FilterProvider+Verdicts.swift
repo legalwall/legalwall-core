@@ -126,7 +126,7 @@ extension FilterProvider {
 
     func note(_ reason: Policy.Reason, _ c: Connection) {
         state.record(reason)
-        if Self.unseenByClosed(reason, c), state.blocks { state.unseenByClosed(program: c.programKey) }
+        if Self.unseenByClosed(reason, c), state.blocks { state.unseenByClosed(program: c.programKey, pid: c.app.pid) }
         switch reason {
         case .tunnel:
             state.sawTunnel()

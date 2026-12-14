@@ -88,6 +88,9 @@ extension FilterState {
         public var ownLookups: [String]
         /// Programs whose sites Always Blocked couldn't tell (`unseenByClosed`), latest first.
         public var closedUnseen: [String] = []
+        /// Programs with a DNS of their own that aren't running, or made no such connection lately:
+        /// not said in the menu, and not over either.
+        public var ownDNSKept: [String] = []
         /// macOS refused the last system rules, not for their number (`RuleLimit`): the rules in force
         /// stay, the UDP the tunnel guard would cover is refused meanwhile, and the user is told.
         public var rulesFailed: Bool
@@ -132,13 +135,10 @@ extension FilterState {
                           connectingApps: proposed.filter { memory.connectingClients?.contains($0) == true }
                               .sorted { (heldAt[$0] ?? .distantPast) > (heldAt[$1] ?? .distantPast) },
                           filtering: filtering,
-                          ownLookups: hiddenBlockedAt.filter { -$0.value.timeIntervalSinceNow <= Self.hiddenBlockedFor }
-                              .sorted { $0.value > $1.value }.map(\.key),
+                          ownLookups: [],
                           rulesFailed: rulesFailed)
         }
-        report.closedUnseen = lock.withLock {
-            unseenByClosedAt.filter { -$0.value.timeIntervalSinceNow <= Self.hiddenBlockedFor }.sorted { $0.value > $1.value }.map(\.key)
-        }
+        (report.ownLookups, report.closedUnseen, report.ownDNSKept) = lock.withLock { ownDNSReport() }
         report.signInBlocked = signInBlockedNow()
         report.chosen = lock.withLock { chosen }
         report.partialTunnel = tunnelUp && RouteProbe.tunnelTakesHalf

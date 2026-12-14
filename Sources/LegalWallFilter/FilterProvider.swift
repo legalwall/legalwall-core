@@ -634,7 +634,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         // asked about as a VPN client's is told about as such.
         if c.hiddenUnknown, state.blocks, !c.asksWhenHeld,
            Self.hiddenNameBlocks(c.rules, host: c.host, ip: c.ip, path: c.path, denied: c.denied) {
-            state.blockedHiddenName(program: c.programKey)
+            state.blockedHiddenName(program: c.programKey, pid: c.app.pid)
         }
         return conclude(c) ? .allow() : .drop()
     }
@@ -671,6 +671,7 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         switch Lookups.decide(name: name, path: path, asker: asker) {
         case .allow(let reason):
             Lookups.sent(message, tcp: tcp, flow: socket.identifier)
+            state.askedSystem(program: asker.app.key, name: name)
             state.record(reason)
             if case .direct? = path, reason != .local { FilterLog.main.debug("lookup \(name ?? "?", privacy: .private(mask: .hash)): \(reason.rawValue, privacy: .public)") }
             return pass

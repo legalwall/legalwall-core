@@ -167,6 +167,10 @@ public final class FilterState: @unchecked Sendable {
     var triedTunnel: String?
     /// Programs whose sites Always Blocked couldn't tell, and when last (`unseenByClosed`).
     var unseenByClosedAt: [String: Date] = [:]
+    /// Of the programs in these two, the process last seen at it, and how each asks the system's
+    /// DNS since (`FilterState+OwnDNS`).
+    var ownDNSProcess: [String: Int32] = [:]
+    var systemAsked: [String: SystemAsked] = [:]
     /// The network's sign-in (`NetworkSignIn`): when its connections were last blocked, and the
     /// window's process then.
     var signInBlockedAt: Date?
