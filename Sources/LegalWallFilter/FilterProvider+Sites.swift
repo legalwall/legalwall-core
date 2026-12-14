@@ -345,6 +345,11 @@ extension FilterProvider {
     ///   datagrams over one at a time, each at its own place, those before still held.
     func quicFirstBytes(_ q: QUICNaming, _ socket: NEFilterSocketFlow, _ flow: NEFilterFlow, _ bytes: Data, at: Int) -> NEFilterDataVerdict {
         var q = q
+        // Closed already: the rest goes with it, without a record of its own.
+        if q.closed {
+            quicLock.withLock { quicNaming[flow.identifier] = q }
+            return .drop()
+        }
         q.datagrams = q.datagrams.prefix(max(0, at)) + bytes
         q.count += 1
         let reading = QUICInitial.read(q.datagrams)
@@ -378,6 +383,9 @@ extension FilterProvider {
         case .close, .byRoute, .wait:
             guard state.blocks else { return on() }
             forgetIntoTunnel(c, flow)
+            q.closed = true
+            q.datagrams = Data()
+            quicLock.withLock { quicNaming[flow.identifier] = q }
             return .drop()
         }
     }

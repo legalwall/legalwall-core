@@ -241,6 +241,8 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         var datagrams = Data()
         /// How many: a ClientHello fits in two or three, each at least 1 200 bytes (RFC 9000 §14.1).
         var count = 0
+        /// Closed by them: macOS still hands over a datagram that was already waiting.
+        var closed = false
     }
 
     /// Most datagrams read for a QUIC connection's name; each new one has all read again.
