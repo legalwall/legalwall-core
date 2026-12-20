@@ -50,6 +50,16 @@ final class SiteGateTests: FilterTestCase {
         XCTAssertEqual(gate(.notMet(country: "RU"), .notMet(country: "NL")), "close notMet(country: \"NL\")")
     }
 
+    /// The client's own connection for a site off the white list: with the route check off its
+    /// country condition alone closes it, with it on the lists have already.
+    func testTheConditionJudgesWhatTheListsDoNot() {
+        XCTAssertTrue(FilterProvider.leavesToSite(.allow(.listed), checks: true))
+        XCTAssertTrue(FilterProvider.leavesToSite(.allow(.listed), checks: false))
+        XCTAssertTrue(FilterProvider.leavesToSite(.block, checks: false), "no verdict of the lists, the route check being off")
+        XCTAssertTrue(FilterProvider.leavesToSite(.refuse, checks: false), "QUIC without a name: by its address's names")
+        XCTAssertFalse(FilterProvider.leavesToSite(.block, checks: true), "judged and logged by the lists")
+    }
+
     func testNotMeasuredYetWaits() {
         XCTAssertEqual(gate(.met, .pending), "wait")
         XCTAssertEqual(gate(.pending, .notMet(country: "NL")), "wait")

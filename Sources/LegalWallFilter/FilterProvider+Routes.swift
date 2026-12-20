@@ -347,7 +347,7 @@ extension FilterProvider {
         let decision = carriedDecision(c, origin, quic: quic)
         if checks, !judgeCarried(c, origin, decision, quic: quic) { return false }
         // A site closed by the country it would see: sent directly, it sees the device's own.
-        if sites, case .allow = decision, !carriedSite(c, origin, quic: quic) { return false }
+        if sites, Self.leavesToSite(decision, checks: checks), !carriedSite(c, origin, quic: quic) { return false }
         if let flow = origin.flow, let addOn {
             var reason: Policy.Reason?
             if case .allow(let why) = decision { reason = why }
@@ -357,6 +357,15 @@ extension FilterProvider {
         // otherwise any site goes directly.
         if checks, decision == .allow(.shared), let ip = c.ip { addOn?.wentShared(host: Self.sharedName(c), address: ip) }
         return true
+    }
+
+    /// Whether a site's condition is still to judge a connection the client sends directly: the lists
+    /// let it on, or don't judge it at all, the route check being off. Off, the lists' block is no
+    /// verdict: taken for one, it let a site off the white list see the device's own country
+    /// (20.12.2026). On, a block was acted on and logged already (`judgeCarried`).
+    static func leavesToSite(_ decision: Policy.Decision, checks: Bool) -> Bool {
+        if case .allow = decision { return true }
+        return !checks
     }
 
     /// The lists' decision on a connection the client sends directly for another program: as that
