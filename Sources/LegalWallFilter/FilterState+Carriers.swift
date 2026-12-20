@@ -258,11 +258,13 @@ extension FilterState {
     }
 
     /// A tunnel client sent another program's connection directly by its own rules: marked by the
-    /// site names its first bytes gave, else by the address.
+    /// site names its first bytes gave, else by the address. What was remembered as sent through its
+    /// server under the same mark goes (`knownViaServer`).
     func carriedDirectly(_ address: String, port: String, udp: Bool, hosts: [String] = [], now: Date = Date()) {
         intoTunnelLock.withLock {
             let key = Self.routeKey(address, port: port, udp: udp)
             for mark in hosts.isEmpty ? [key] : hosts { carriedAt[mark] = now }
+            for site in hosts.isEmpty ? [address] : hosts { viaServerAt[site] = nil }
         }
     }
 

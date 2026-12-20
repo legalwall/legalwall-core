@@ -84,7 +84,7 @@ public final class FilterState: @unchecked Sendable {
     var carriedAt: [String: Date] = [:]
     /// Watched sites the client was seen to send through its server, by name (or address, for a
     /// connection without one), with the route and tunnel then (`TunnelGuard.tunnelEpoch`): their
-    /// next connections are judged by that route at once for a while.
+    /// next connections are judged by that route at once (`knownViaServer`).
     var viaServerAt: [String: RouteMark] = [:]
     /// The same for those confirmed sent directly, by the name and the address (`confirmedDirect`).
     var directAt: [String: RouteMark] = [:]

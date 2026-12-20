@@ -44,6 +44,56 @@ final class RouteMemoryTests: FilterTestCase {
         XCTAssertFalse(state.knownViaServer(viaServer))
     }
 
+    /// A site sent through a server whose exit its condition allows isn't held for its route again
+    /// after a quiet half a minute, as long as the network and the tunnel are the same; a mark that
+    /// would close the site holds briefly.
+    func testAServersMarkLastsWhereItLetsTheSiteOn() throws {
+        let keys = [site()]
+        state.markViaServer(keys)
+        state.intoTunnelLock.withLock { state.viaServerAt[keys[0]]?.at -= 3600 }
+        XCTAssertTrue(state.knownViaServer(keys, lasting: true))
+        XCTAssertFalse(state.knownViaServer(keys), "closing the site: asked anew")
+
+        // Sweeping what expired leaves it, for a day.
+        state.intoTunnelLock.withLock { state.routesSwept = .distantPast }
+        state.markViaServer([site()])
+        XCTAssertTrue(state.knownViaServer(keys, lasting: true))
+        let old = [site()]
+        state.markViaServer(old)
+        state.intoTunnelLock.withLock {
+            state.viaServerAt[old[0]]?.at -= FilterState.viaServerMemory
+            state.routesSwept = .distantPast
+        }
+        XCTAssertFalse(state.knownViaServer(old, lasting: true))
+        state.markViaServer([site()])
+        XCTAssertNil(state.intoTunnelLock.withLock { state.viaServerAt[old[0]] }, "a long run's names don't pile up")
+
+        let shared = TunnelGuard.shared
+        try XCTSkipIf(shared.hasTunnel, "the shared guard watches the system's tunnels here")
+        defer { shared.tunnelsUp([]) }
+        shared.tunnelsUp(["fd00:" + String(Int.random(in: 1...0xfff), radix: 16) + "::2"])
+        XCTAssertFalse(state.knownViaServer(keys, lasting: true), "learned on the tunnel before")
+        state.intoTunnelLock.withLock { state.routesSwept = .distantPast }
+        state.markViaServer([site()])
+        XCTAssertNil(state.intoTunnelLock.withLock { state.viaServerAt[keys[0]] }, "swept with its tunnel")
+    }
+
+    /// The client seen sending the site directly: its mark goes at once, and no other site's, the
+    /// address they share included. A connection that named no site speaks for its address.
+    func testADirectConnectionEndsTheServersMark() {
+        let sent = site(), other = site(), address = "198.51.100.\(Int.random(in: 1...254))"
+        state.markViaServer([sent])
+        state.markViaServer([other])
+        state.markViaServer([address])
+        state.carriedDirectly(address, port: "443", udp: false, hosts: [sent])
+        XCTAssertFalse(state.knownViaServer([sent], lasting: true))
+        XCTAssertTrue(state.knownViaServer([other], lasting: true))
+        XCTAssertTrue(state.knownViaServer([address], lasting: true))
+        state.carriedDirectly(address, port: "443", udp: true)
+        XCTAssertFalse(state.knownViaServer([address], lasting: true))
+        XCTAssertTrue(state.knownViaServer([other], lasting: true))
+    }
+
     /// One mark replaces the other: the client's routes changed.
     func testTheNewerMarkReplacesTheOther() {
         let keys = [site()]

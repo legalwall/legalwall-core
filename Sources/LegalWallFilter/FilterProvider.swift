@@ -209,8 +209,9 @@ open class FilterProvider: NEFilterDataProvider, @unchecked Sendable {
         /// When it was last judged (uptime), and where the bytes it had sent then ended.
         var at: TimeInterval
         var sent: Int
-        /// The route the check saw it take (`settle`): a connection's route through the client
-        /// doesn't change in its life, while the site's route marks last only `routeMemory`.
+        /// The route the check saw it take (`settle`), or the one remembered for its site
+        /// (`knownWay`): a connection's route through the client doesn't change in its life, while
+        /// the site's marks go.
         var way: SiteWay? = nil
     }
 

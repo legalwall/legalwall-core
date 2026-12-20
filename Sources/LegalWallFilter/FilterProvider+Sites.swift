@@ -55,7 +55,7 @@ extension FilterProvider {
         let intoTunnel = headsIntoTunnel(c), keys = routeKeys(c)
         if intoTunnel, let way { return Self.siteGate(exit, intoTunnel: true, direct: way == .direct, viaServer: way == .viaServer) }
         return Self.siteGate(exit, intoTunnel: intoTunnel, direct: intoTunnel && state.confirmedDirect(keys),
-                             viaServer: intoTunnel && state.knownViaServer(keys))
+                             viaServer: intoTunnel && state.knownViaServer(keys, lasting: exit.viaServer == .met))
     }
 
     /// The gate by the way a connection goes: past the tunnel, the device's own country; into it,
@@ -147,9 +147,18 @@ extension FilterProvider {
         guard let addOn, addOn.watchesSites || addOn.keepsSiteFlows, state.blocks, !names.isEmpty,
               !Self.siteExempt.contains(reason), !c.builder, !c.app.isOwn, !c.dns, c.ip.map(Policy.isLocal) != true
         else { return nil }
-        let f = SiteFlow(c: c, reason: reason, names: names, at: ProcessInfo.processInfo.systemUptime, sent: end, way: way)
+        let f = SiteFlow(c: c, reason: reason, names: names, at: ProcessInfo.processInfo.systemUptime, sent: end, way: way ?? knownWay(c))
         guard siteFlowLock.withLock({ siteFlows.insertIfRoom(f, for: flow.identifier) }) else { return nil }
         return NEFilterDataVerdict(passBytes: count + Self.siteRecheckFirst, peekBytes: 1)
+    }
+
+    /// The way remembered for a connection into the tunnel, let through by it without waiting for its
+    /// own route: kept with it, as the mark may be gone by the next look.
+    func knownWay(_ c: Connection) -> SiteWay? {
+        guard headsIntoTunnel(c) else { return nil }
+        let keys = routeKeys(c)
+        if state.confirmedDirect(keys) { return .direct }
+        return state.knownViaServer(keys, lasting: true) ? .viaServer : nil
     }
 
     /// A connection let through once the client's route for it was known (`settle`): kept as any.
