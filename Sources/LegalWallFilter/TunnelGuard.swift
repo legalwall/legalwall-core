@@ -63,6 +63,8 @@ public final class TunnelGuard: @unchecked Sendable {
     struct Sockets: Equatable {
         var ports: Set<String>
         var unboundPorts: Set<String>
+        /// The addresses its connected sockets send to, as bytes.
+        var peers: Set<[UInt8]> = []
 
         var unbound: Bool { !unboundPorts.isEmpty }
     }
@@ -76,10 +78,17 @@ public final class TunnelGuard: @unchecked Sendable {
 
     static let checkEvery: TimeInterval = 30
 
+    /// A flow let go this long ago has its socket's port or peer to be found by (`endUnreported`).
+    static let settled: TimeInterval = 10
+
     let lock = NSLock()
 
     /// The guarded flows and what guards each; how many are open per target.
     var flows: [UUID: Target] = [:]
+
+    /// The process of each guarded flow, if known, and when it came, by the uptime clock
+    /// (`endUnreported`).
+    var flowOwners: [UUID: (owner: Owner?, since: TimeInterval)] = [:]
 
     /// The program of each guarded flow, as the user is asked about it, and the programs whose flows
     /// each target guarded, inherited ones too (`letGo(program:)`).
@@ -184,6 +193,15 @@ public final class TunnelGuard: @unchecked Sendable {
         var target: Target
         var verdict: NEFilterVerdict
         var since: Date
+        /// Its process and where it sends, to see whether its socket is connected by now
+        /// (`connectedMeanwhile`).
+        var pid: pid_t?
+        var remote: Remote?
+    }
+
+    struct Remote {
+        var ip: String
+        var port: String
     }
 
     var hasAddresses: Bool { lock.withLock { guarding } }
@@ -201,7 +219,8 @@ public final class TunnelGuard: @unchecked Sendable {
     /// `pid`: the flow's process, kept for the next filter (`Inheritance`).
     /// `program`: its program's key, for an answer that lets it go (`letGo(program:)`).
     func admit(_ flow: NEFilterFlow, id: UUID, target: Target, port: String? = nil, pid: pid_t? = nil,
-               program: String? = nil, verdict: NEFilterVerdict, hold: Bool = true) -> Admission {
+               program: String? = nil, remote: Remote? = nil, verdict: NEFilterVerdict, hold: Bool = true,
+               uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Admission {
         let owner = inheritance.flatMap { i in pid.flatMap(i.owner) }
         // An address's flow with no port yet: the unbound ports its process holds before the socket
         // gets one, read once per process (`addressPorts`).
@@ -220,6 +239,7 @@ public final class TunnelGuard: @unchecked Sendable {
             }
             if flows[id] == nil {
                 flows[id] = target
+                flowOwners[id] = (owner, uptime)
                 if let program {
                     flowPrograms[id] = program
                     if targetPrograms[target, default: []].insert(program).inserted { changed() }
@@ -234,7 +254,7 @@ public final class TunnelGuard: @unchecked Sendable {
             if !hold { return .free }
             if noRoom.contains(target) { return .noRoom }
             if ruled.contains(target) && coming?.contains(target) != false { return .free }
-            held.append(Held(id: id, flow: flow, target: target, verdict: verdict, since: Date()))
+            held.append(Held(id: id, flow: flow, target: target, verdict: verdict, since: Date(), pid: pid, remote: remote))
             return .held
         }
     }
@@ -246,6 +266,7 @@ public final class TunnelGuard: @unchecked Sendable {
     func release(_ id: UUID, now: Date = Date()) -> Bool {
         lock.withLock {
             flowPrograms[id] = nil
+            flowOwners[id] = nil
             guard let target = flows.removeValue(forKey: id) else { return false }
             let left = (open[target] ?? 1) - 1
             guard left <= 0 else {
@@ -268,6 +289,7 @@ public final class TunnelGuard: @unchecked Sendable {
     func refuse(_ id: UUID) {
         lock.withLock {
             flowPrograms[id] = nil
+            flowOwners[id] = nil
             guard let target = flows.removeValue(forKey: id) else { return }
             let left = (open[target] ?? 1) - 1
             guard left <= 0 else {
@@ -293,6 +315,7 @@ public final class TunnelGuard: @unchecked Sendable {
             var touched = covered
             for id in ids {
                 flowPrograms[id] = nil
+                flowOwners[id] = nil
                 guard let target = flows.removeValue(forKey: id) else { continue }
                 touched.insert(target)
                 let left = (open[target] ?? 1) - 1

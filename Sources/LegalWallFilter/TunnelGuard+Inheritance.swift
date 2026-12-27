@@ -77,6 +77,7 @@ extension TunnelGuard {
         lock.withLock {
             flows = [:]
             flowPrograms = [:]
+            flowOwners = [:]
             targetPrograms = [:]
             inheritedPrograms = [:]
             open = [:]

@@ -28,6 +28,7 @@ final class ConnectedUDPTests: XCTestCase {
         XCTAssertEqual(connected, 0)
         let pid = getpid()
         XCTAssertTrue(ProcessSockets.connectedUDP(pid, to: "127.0.0.1", port: "9", from: ["127.0.0.1"]))
+        XCTAssertEqual(ProcessSockets.owner(pid).flatMap(ProcessSockets.sockets(of:))?.peers.contains([127, 0, 0, 1]), true)
         XCTAssertFalse(ProcessSockets.connectedUDP(pid, to: "127.0.0.1", port: "10", from: ["127.0.0.1"]), "another peer")
         XCTAssertFalse(ProcessSockets.connectedUDP(pid, to: "127.0.0.2", port: "9", from: ["127.0.0.1"]), "another address")
         XCTAssertFalse(ProcessSockets.connectedUDP(pid, to: "127.0.0.1", port: "9", from: ["10.0.0.1"]), "not from a tunnel")

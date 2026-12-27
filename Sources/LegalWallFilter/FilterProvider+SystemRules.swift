@@ -130,6 +130,12 @@ extension FilterProvider {
         guard !stopped else { return }
         guard !applying else { applyAgain = true; return }
         applying = true
+        let connected = TunnelGuard.shared.connectedMeanwhile()
+        if !connected.isEmpty {
+            FilterLog.main.info("\(connected.count) held flows connected from the tunnel: no rules needed")
+            letGo((connected, []))
+        }
+        TunnelGuard.shared.endUnreported()
         let settings = rules()
         // Same as in force: nothing is sent, so macOS drops no socket's data. The rest runs as after
         // an update: held flows they cover are let go.

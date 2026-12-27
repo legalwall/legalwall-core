@@ -90,7 +90,8 @@ extension FilterProvider {
         let whole = c.rules.listMode != .blocklist
         let target: TunnelGuard.Target = !whole || port == "0" || port.isEmpty ? .address(ip) : .port(port)
         switch TunnelGuard.shared.admit(socket, id: socket.identifier, target: target, port: port == "0" || port.isEmpty ? nil : port,
-                                        pid: c.app.pid, program: c.app.key, verdict: verdict, hold: closes) {
+                                        pid: c.app.pid, program: c.app.key,
+                                        remote: c.port.map { TunnelGuard.Remote(ip: ip, port: $0) }, verdict: verdict, hold: closes) {
         case .free:
             return verdict
         case .noRoom:
@@ -100,7 +101,8 @@ extension FilterProvider {
             return refused()
         case .held:
             FilterLog.main.info("guarding \(String(describing: target), privacy: .private(mask: .hash))")
-            refreshRules(after: 0)
+            // A moment for its socket to get connected (`TunnelGuard.connectedMeanwhile`).
+            refreshRules(after: 0.01)
             // Reported however macOS takes a verdict given at resume: its end lets the rule go.
             let paused = pause()
             paused.shouldReport = true

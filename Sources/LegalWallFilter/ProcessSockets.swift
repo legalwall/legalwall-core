@@ -44,6 +44,10 @@ public enum ProcessSockets {
         for info in socketInfos(owner.pid) {
             guard Int(info.psi.soi_kind) == Int(SOCKINFO_IN), info.psi.soi_protocol == IPPROTO_UDP else { continue }
             let inet = info.psi.soi_proto.pri_in
+            if inet.insi_fport != 0,
+               let peer = bytes(inet.insi_vflag & UInt8(INI_IPV4) != 0, inet.insi_faddr.ina_46.i46a_addr4, inet.insi_faddr.ina_6) {
+                found.peers.insert(peer)
+            }
             let number = UInt16(bigEndian: UInt16(truncatingIfNeeded: inet.insi_lport))
             // Not bound yet: no port to identify it by.
             guard number != 0 else { continue }

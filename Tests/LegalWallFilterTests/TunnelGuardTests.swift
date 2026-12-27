@@ -375,6 +375,65 @@ final class TunnelGuardTests: FilterTestCase {
         XCTAssertFalse(after.hasAddresses)
     }
 
+    /// macOS loses some reports of closed flows: an address whose socket is gone lingers and ends all
+    /// the same, one still sent to stays, whether its socket is connected or found by its port.
+    func testUnreportedEndLetsTheAddressGo() {
+        let processes = Processes()
+        let app = TunnelGuard.Owner(pid: 500, started: 1)
+        processes.running[500] = app
+        processes.sockets[app] = TunnelGuard.Sockets(ports: ["5353"], unboundPorts: ["5353"])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("guarded.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let guard_ = TunnelGuard(inheritance: processes.inheritance(file))
+        let now = Date()
+        for (ip, pid) in [("198.18.0.50", Int32(500)), ("198.18.0.51", 500), ("198.18.0.52", 501)] {
+            _ = guard_.admit(flow, id: UUID(), target: .address(ip), pid: pid, verdict: verdict, hold: false, uptime: 100)
+        }
+        func addresses(at uptime: TimeInterval, _ date: Date) -> Int {
+            guard_.endUnreported(now: date, uptime: uptime)
+            _ = guard_.rules(policy: Policy(), active: true, now: date, uptime: uptime)
+            return guard_.counts.addresses
+        }
+        // A socket that gets a port may send to either address; another process is unknown.
+        processes.sockets[app] = TunnelGuard.Sockets(ports: ["5353", "61000"], unboundPorts: ["5353", "61000"])
+        XCTAssertEqual(addresses(at: 200, now), 3)
+        XCTAssertNil(guard_.nextExpiry, "a newer unbound socket holds them")
+        processes.sockets[app] = TunnelGuard.Sockets(ports: ["5353", "61001"], unboundPorts: ["5353"], peers: [[198, 18, 0, 51]])
+        XCTAssertEqual(addresses(at: 210, now), 3, "the ended one lingers")
+        XCTAssertNotNil(guard_.nextExpiry)
+        XCTAssertEqual(addresses(at: 280, now.addingTimeInterval(TunnelGuard.linger + 1)), 2)
+        // A new flow to the address that ended is guarded anew.
+        XCTAssertEqual(guard_.admit(flow, id: UUID(), target: .address("198.18.0.50"), pid: 500, verdict: verdict, uptime: 300), .held)
+        XCTAssertEqual(addresses(at: 400, now.addingTimeInterval(200)), 3, "a held flow never ends so")
+    }
+
+    /// A flow just let go isn't ended: its socket may have no port yet.
+    func testANewFlowIsNotEnded() {
+        let processes = Processes()
+        let app = TunnelGuard.Owner(pid: 510, started: 1)
+        processes.running[510] = app
+        processes.sockets[app] = TunnelGuard.Sockets(ports: [], unboundPorts: [])
+        let guard_ = TunnelGuard(inheritance: processes.inheritance(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        _ = guard_.admit(flow, id: UUID(), target: .address("198.18.0.60"), pid: 510, verdict: verdict, hold: false, uptime: 100)
+        guard_.endUnreported(uptime: 105)
+        XCTAssertNil(guard_.nextExpiry)
+        guard_.endUnreported(uptime: 111)
+        XCTAssertNotNil(guard_.nextExpiry)
+    }
+
+    /// A flow handed over before its socket is connected: let go with no rule once it is.
+    func testConnectedMeanwhileNeedsNoRule() {
+        let processes = Processes()
+        let guard_ = TunnelGuard(inheritance: processes.inheritance(FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        let quic = UUID(), other = UUID()
+        _ = guard_.admit(flow, id: quic, target: .address("198.18.0.70"), pid: 520, remote: .init(ip: "198.18.0.70", port: "443"), verdict: verdict)
+        _ = guard_.admit(flow, id: other, target: .address("198.18.0.71"), pid: 520, remote: .init(ip: "198.18.0.71", port: "443"), verdict: verdict)
+        XCTAssertEqual(guard_.connectedMeanwhile { _, remote, _ in remote.ip == "198.18.0.70" }.map(\.id), [quic])
+        XCTAssertEqual(guard_.counts.addresses, 1)
+        _ = guard_.rules(policy: Policy(), active: true)
+        XCTAssertEqual(guard_.applied(true).free.map(\.id), [other])
+    }
+
     /// A second socket to an address whose port is known already, with no port of its own at its
     /// first flow: its port is found all the same, and the address stays guarded by the next filter
     /// while it lives, after the first socket closed.
