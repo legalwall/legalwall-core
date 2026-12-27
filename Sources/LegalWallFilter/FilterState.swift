@@ -20,6 +20,8 @@ public final class FilterState: @unchecked Sendable {
     /// When each program of the secure connection was last held back by the lists, since the filter
     /// started: the menu asks about the one held back last (`Report.connectingApps`).
     var heldAt: [String: Date] = [:]
+    /// Programs read again in a moment before they are asked about (`heldBack`).
+    var lookingAgain: Set<TunnelGuard.Owner> = []
     var counts: [String: Int] = [:]
     let startedAt = Date()
     var revertAt: Date?

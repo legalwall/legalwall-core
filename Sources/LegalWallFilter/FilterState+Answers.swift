@@ -32,7 +32,27 @@ extension FilterState {
     @discardableResult
     func heldBack(_ app: AppIdentity) -> SecureConnectionApp.State? {
         guard !app.isOwn, let key = app.key else { return nil }
+        if app.signer == nil, !FilterEnvironment.current.sandboxed, let pid = app.pid {
+            // One gone already isn't asked about.
+            if let process = ProcessSockets.owner(pid) { lookAgain(process) }
+            return nil
+        }
         return propose(key, signer: app.signer, path: app.bundle == nil ? app.path : nil, outsideApp: app.bundle == nil, connecting: true)
+    }
+
+    /// A program whose signature didn't hold as it connected. One being closed fails its check too: a
+    /// VPN client replacing its core would have the core, known by its file alone, asked about apart
+    /// from the client. So it is read again in a moment, and asked about only if it still runs. Its
+    /// connection stays blocked either way.
+    private func lookAgain(_ process: TunnelGuard.Owner) {
+        guard lock.withLock({ lookingAgain.insert(process).inserted }) else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [self] in
+            lock.withLock { _ = lookingAgain.remove(process) }
+            guard ProcessSockets.owner(process.pid) == process else { return }
+            let app = AppIdentity(pid: process.pid)
+            guard !app.isOwn, let key = app.key, ProcessSockets.owner(process.pid) == process else { return }
+            propose(key, signer: app.signer, path: app.bundle == nil ? app.path : nil, outsideApp: app.bundle == nil, connecting: true)
+        }
     }
 
     /// A VPN client not answered about connects now, its connections held back or not (with no
